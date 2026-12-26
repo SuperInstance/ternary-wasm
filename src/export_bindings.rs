@@ -50,7 +50,10 @@ pub extern "C" fn ternary_spawn_agent_value(low: i32, high: i32) -> i32 {
     // Pack two i16s into a tryte approximation
     let combined = (low & 0xFF) | ((high & 0xFF) << 8);
     let tryte = Tryte::from_i32(combined);
-    get_engine().spawn_agent_with_state(tryte).map(|id| id as i32).unwrap_or(-1)
+    get_engine()
+        .spawn_agent_with_state(tryte)
+        .map(|id| id as i32)
+        .unwrap_or(-1)
 }
 
 /// Run N evolution ticks.
@@ -120,7 +123,11 @@ pub unsafe extern "C" fn ternary_serialize_trits(
 /// Set a cell expression as a literal value.
 #[no_mangle]
 pub extern "C" fn ternary_cell_set_literal(row: u32, col: u32, value: i32) {
-    get_cells().set_cell(row, col, crate::cell_engine::CellExpr::Literal(Tryte::from_i32(value)));
+    get_cells().set_cell(
+        row,
+        col,
+        crate::cell_engine::CellExpr::Literal(Tryte::from_i32(value)),
+    );
 }
 
 /// Evaluate all cells.

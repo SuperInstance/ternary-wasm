@@ -3,9 +3,9 @@
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 #[cfg(not(feature = "std"))]
-use alloc::{vec::Vec, string::String};
+use alloc::{string::String, vec::Vec};
 #[cfg(feature = "std")]
-use std::{vec::Vec, string::String};
+use std::{string::String, vec::Vec};
 
 /// Ternary trit value: Negative (-1), Zero (0), or Positive (+1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,8 +70,12 @@ impl Tryte {
     /// Convert an integer to a tryte (clamped to range).
     pub fn from_i32(mut v: i32) -> Self {
         const POW3_6: i32 = 364;
-        if v > POW3_6 { v = POW3_6; }
-        if v < -POW3_6 { v = -POW3_6; }
+        if v > POW3_6 {
+            v = POW3_6;
+        }
+        if v < -POW3_6 {
+            v = -POW3_6;
+        }
 
         let mut trits = [Trit::Zero; 6];
         let mut idx = 0;
@@ -126,7 +130,9 @@ impl WasmBridge {
         let mut trits = Vec::with_capacity(count);
         for &byte in bytes {
             for i in 0..4 {
-                if trits.len() >= count { break; }
+                if trits.len() >= count {
+                    break;
+                }
                 let bits = (byte >> (i * 2)) & 0b11;
                 let trit = match bits {
                     0b00 => Trit::Neg,
@@ -162,7 +168,11 @@ impl WasmBridge {
             .iter()
             .map(|t| {
                 let v = t.to_i32();
-                if v >= 0 && v <= 127 { v as u8 } else { b'?' }
+                if v >= 0 && v <= 127 {
+                    v as u8
+                } else {
+                    b'?'
+                }
             })
             .collect();
         String::from_utf8_lossy(&bytes).into()

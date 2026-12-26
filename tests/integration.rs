@@ -2,9 +2,9 @@
 
 #[cfg(test)]
 mod tests {
-    use ternary_wasm::wasm_bridge::{Trit, Tryte, WasmBridge};
     use ternary_wasm::browser_engine::{BrowserEngine, Prng};
     use ternary_wasm::cell_engine::{CellEngine, CellExpr};
+    use ternary_wasm::wasm_bridge::{Trit, Tryte, WasmBridge};
     use ternary_wasm::wasm_config::WasmConfig;
 
     // --- WasmConfig tests ---
@@ -151,7 +151,10 @@ mod tests {
 
     #[test]
     fn test_engine_max_agents() {
-        let config = WasmConfig { max_agents: 3, ..WasmConfig::default() };
+        let config = WasmConfig {
+            max_agents: 3,
+            ..WasmConfig::default()
+        };
         let mut engine = BrowserEngine::new(config);
         assert!(engine.spawn_agent().is_some());
         assert!(engine.spawn_agent().is_some());

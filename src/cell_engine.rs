@@ -77,7 +77,9 @@ impl CellEngine {
         engine.cols = cols;
         for r in 0..rows {
             for c in 0..cols {
-                engine.cells.push(Cell::new(r, c, CellExpr::Literal(Tryte::ZERO)));
+                engine
+                    .cells
+                    .push(Cell::new(r, c, CellExpr::Literal(Tryte::ZERO)));
             }
         }
         engine
@@ -114,11 +116,10 @@ impl CellEngine {
 
         match expr {
             CellExpr::Literal(t) => *t,
-            CellExpr::Ref(key) => {
-                self.find_cell(*key)
-                    .map(|i| self.eval_expr(&self.cells[i].expr, depth + 1))
-                    .unwrap_or(Tryte::ZERO)
-            }
+            CellExpr::Ref(key) => self
+                .find_cell(*key)
+                .map(|i| self.eval_expr(&self.cells[i].expr, depth + 1))
+                .unwrap_or(Tryte::ZERO),
             CellExpr::Sum(a, b) => {
                 let va = self.eval_expr(&CellExpr::Ref(*a), depth + 1).to_i32();
                 let vb = self.eval_expr(&CellExpr::Ref(*b), depth + 1).to_i32();
@@ -146,7 +147,8 @@ impl CellEngine {
     /// Recompute all dirty cells.
     pub fn evaluate_all(&mut self) {
         // First pass: evaluate all cells
-        let new_values: Vec<(usize, Tryte)> = self.cells
+        let new_values: Vec<(usize, Tryte)> = self
+            .cells
             .iter()
             .enumerate()
             .filter(|(_, c)| c.dirty)

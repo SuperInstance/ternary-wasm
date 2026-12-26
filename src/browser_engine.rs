@@ -19,7 +19,9 @@ pub struct Prng {
 impl Prng {
     pub fn new(seed: u64) -> Self {
         // Ensure non-zero state
-        Self { state: if seed == 0 { 1 } else { seed } }
+        Self {
+            state: if seed == 0 { 1 } else { seed },
+        }
     }
 
     pub fn next_u64(&mut self) -> u64 {
