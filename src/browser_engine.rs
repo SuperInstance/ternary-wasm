@@ -2,11 +2,6 @@
 //!
 //! Uses a seed-based XorShift64 PRNG (no std::time, no rand).
 
-#[cfg(not(feature = "std"))]
-use alloc::vec::Vec;
-#[cfg(feature = "std")]
-use std::vec::Vec;
-
 use crate::wasm_bridge::{Trit, Tryte};
 use crate::wasm_config::WasmConfig;
 
@@ -19,7 +14,9 @@ pub struct Prng {
 impl Prng {
     pub fn new(seed: u64) -> Self {
         // Ensure non-zero state
-        Self { state: if seed == 0 { 1 } else { seed } }
+        Self {
+            state: if seed == 0 { 1 } else { seed },
+        }
     }
 
     pub fn next_u64(&mut self) -> u64 {
@@ -117,7 +114,7 @@ impl BrowserEngine {
     pub fn new(config: WasmConfig) -> Self {
         let prng = Prng::new(config.prng_seed);
         Self {
-            agents: Vec::with_capacity(config.max_agents),
+            agents: Vec::with_capacity(config.max_agents.min(1024)),
             prng,
             config,
             tick: 0,

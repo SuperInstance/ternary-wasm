@@ -1,30 +1,29 @@
 # ternary-wasm
 
-**Ternary agents in the browser. A `no_std`-compatible engine for ternary evolution, spreadsheet cells, and agent simulation — compiled to WebAssembly with zero dependencies.**
+**Ternary agents in the browser. A small engine for ternary evolution, spreadsheet cells, and agent simulation — compiled to WebAssembly with zero dependencies.**
 
 ## Why This Exists
 
-Most ML inference happens on servers. But for interactive applications — spreadsheets with embedded intelligence, simulations users can tweak in real-time, educational tools that show how ternary networks evolve — you need computation in the browser. The problem: browser WASM runtimes have no threads, no `std::time`, no `rand`, and tight memory budgets.
+Most ML inference happens on servers. But for interactive applications — spreadsheets with embedded intelligence, simulations users can tweak in real-time, educational tools that show how ternary networks evolve — you need computation in the browser. The problem: browser WASM has no threads or clock by default, and tight memory budgets.
 
 This crate solves those constraints by design. It's a complete ternary agent system built on:
 - **XorShift64 PRNG** — deterministic, seed-based randomness (no `rand` crate needed)
-- **`no_std` + `alloc`** — works in WASM without `std`
+- **Plain `std`** — builds for `wasm32-unknown-unknown`; `no_std` is not supported
 - **C ABI exports** — `#[no_mangle] extern "C"` functions that JavaScript can call directly, no wasm-bindgen required
-- **Bounded memory** — configurable limits for stack size, agent count, and grid dimensions
+- **Bounded counts** — a configurable limit on agents and on cells
 
-The result: a ternary engine that compiles to ~50KB WASM, initializes in milliseconds, and runs deterministic simulations that reproduce identically across every browser.
+The result: a ternary engine with integer-only, seeded simulations.
 
 ## The Key Insight
 
-Determinism in distributed systems isn't a nice-to-have — it's a correctness requirement. When a ternary agent system evolves in a browser and the same system evolves on a server, they must produce identical results. Float-based systems can't guarantee this (different hardware, different rounding). Ternary systems can, because {-1, 0, +1} arithmetic has no rounding. The only source of non-determinism is the PRNG seed, which you control.
+The engine uses only integers and a seeded PRNG, so the same seed and the same calls give the same result in a browser and on a server. Values are small: a tryte holds -364..=364, and sums and products beyond that are clamped.
 
 ## Quick Start
 
 ### Rust (native development/testing)
 
 ```rust
-use ternary_wasm::{WasmConfig, BrowserEngine, CellEngine};
-use ternary_wasm::wasm_bridge::{Trit, Tryte};
+use ternary_wasm::{BrowserEngine, WasmConfig};
 
 // Create engine with deterministic seed
 let config = WasmConfig::with_seed(42);
@@ -41,8 +40,8 @@ engine.connect(a, b);
 engine.tick_n(100);
 
 // Check agent state
-let agents = engine.agents();
-println!("Agent {}: energy = {}", agents[0].id, agents[0].energy);
+let agent = engine.get_agent(a).unwrap();
+println!("Agent {}: energy = {}", agent.id, agent.energy);
 ```
 
 ### Spreadsheet Cells
@@ -60,10 +59,11 @@ let mut cells = CellEngine::new_grid(10, 10, &config);
 cells.set_cell(0, 0, CellExpr::Literal(Tryte::from_i32(42)));
 
 // Reference another cell
-cells.set_cell(0, 1, CellExpr::Reference(0, 0));
+cells.set_cell(0, 1, CellExpr::Ref((0, 0)));
 
-// Evaluate the entire grid
-cells.evaluate_all();
+// Evaluate the entire grid; the list holds any cells caught in a cycle
+assert!(cells.evaluate_all().is_empty());
+assert_eq!(cells.get_value(0, 1).to_i32(), 42);
 ```
 
 ### Building for WASM
@@ -72,8 +72,8 @@ cells.evaluate_all();
 # Install the target
 rustup target add wasm32-unknown-unknown
 
-# Build as cdylib (no default features → no_std)
-cargo build --target wasm32-unknown-unknown --release --no-default-features
+# Build as cdylib
+cargo build --target wasm32-unknown-unknown --release
 
 # The output .wasm file has C ABI exports that JS can call directly
 ```
@@ -82,7 +82,7 @@ cargo build --target wasm32-unknown-unknown --release --no-default-features
 
 ### Module Layout
 
-```
+```text
 ternary-wasm
 ├── wasm_bridge        # Trit/Tryte types, serialize/deserialize for JS↔Rust
 ├── browser_engine     # Agent evolution engine (spawn, connect, tick)
@@ -96,66 +96,40 @@ ternary-wasm
 | Type | Size | Range | Description |
 |------|------|-------|-------------|
 | `Trit` | 1 byte | {-1, 0, +1} | Single ternary digit |
-| `Tryte` | 1 byte | [-364, +364] | 6 trits packed, ternary "byte" |
+| `Tryte` | 6 bytes | [-364, +364] | 6 trits, one per byte; ternary "byte" |
 
 A **tryte** is the ternary analog of a byte: 6 ternary digits. Where a byte is 8 bits (256 values), a tryte is 6 trits (3⁶ = 729 values, balanced around zero). It's the natural unit for ternary computation.
 
 ### BrowserEngine
 
-The evolution engine manages a population of ternary agents:
-
-```
-┌──────────────────────────────────┐
-│         BrowserEngine            │
-│                                  │
-│  Agents: Vec<Agent>              │
-│    each has: state, energy,      │
-│    connections, position         │
-│                                  │
-│  PRNG: XorShift64 (seeded)       │
-│  Config: limits, tick budget     │
-│                                  │
-│  tick():   advance one step      │
-│  tick_n(): advance N steps       │
-└──────────────────────────────────┘
-```
-
-Agents have energy (which rises and falls during evolution) and connections to other agents (affinity links that influence evolution). The `tick()` method advances the entire system one step: agents interact with their neighbors, energy flows along connections, and states update.
+The evolution engine manages a population of ternary agents. Each agent has a state (a tryte), an energy from 0 to 255, and a list of connections. On each `tick()`, every agent with a connection adds the lowest trit of its **first** neighbour to its own, modulo 3, and gains or loses one energy by the result. The C ABI has no call to connect agents, so ticks only change states for agents connected from Rust.
 
 ### CellEngine
 
 The spreadsheet engine treats each cell as a tiny ternary agent with an expression:
 
 ```rust
+use ternary_wasm::cell_engine::CellRef;
+use ternary_wasm::wasm_bridge::Tryte;
+
 pub enum CellExpr {
-    Literal(Tryte),           // Constant value
-    Reference(usize, usize),  // Reference to another cell
-    Add(Box<CellExpr>, Box<CellExpr>),  // Z₃ addition
-    Mul(Box<CellExpr>, Box<CellExpr>),  // Z₃ multiplication
-    // ... more operations
+    Literal(Tryte),              // Constant value
+    Ref(CellRef),                // Another cell, (row, col)
+    Sum(CellRef, CellRef),       // Integer sum, clamped
+    Product(CellRef, CellRef),   // Integer product, clamped
+    Threshold(CellRef, CellRef), // +1, 0 or -1: first compared with second
 }
 ```
 
-This is essentially a spreadsheet formula system where all arithmetic is ternary. Dependencies are tracked so `evaluate_all()` processes cells in topological order.
+`evaluate_all()` recomputes every cell, following references to any depth. Cells on a cycle, and cells that read them, get no value: they are returned in the list, `try_get_value` gives `None`, and `get_value` gives zero.
 
 ### WasmConfig
 
-```rust
-pub struct WasmConfig {
-    pub seed: u64,            // PRNG seed (determinism)
-    pub max_agents: usize,    // Memory budget
-    pub max_stack: usize,     // Call stack depth
-    pub memory_limit: usize,  // Total allocation ceiling
-}
-```
-
-These limits matter in WASM: there's no swap, no virtual memory. Hitting the limit is an OOM crash. The config lets you set ceilings that match your deployment environment.
+`max_agents` limits both agents and cells. `memory_limit`, `stack_size` and `max_eval_depth` are hints for the host; the engines do not enforce them.
 
 ## Design Principles
 
-**No `unsafe`** — The entire crate is safe Rust. WASM's sandbox already provides memory safety; adding `unsafe` would be double-bookkeeping with no benefit.
-
-**No `std`** — The `std` feature is optional (default on for native testing). In WASM builds, only `core` and `alloc` are used. No filesystem, no threads, no system time.
+**Little `unsafe`** — The one `unsafe` function, `ternary_serialize_trits`, takes raw pointers from the host.
 
 **Deterministic** — Same seed → same simulation, always. XorShift64 is a well-understood PRNG with a 64-bit state. It's not cryptographically secure (don't use it for key generation), but it's perfect for reproducible simulations.
 
@@ -168,11 +142,11 @@ These limits matter in WASM: there's no swap, no virtual memory. Hitting the lim
 | Method | Description |
 |--------|-------------|
 | `new(config: WasmConfig)` | Create engine |
-| `spawn_agent() → Option<usize>` | Add agent, returns ID |
+| `spawn_agent() → Option<u32>` | Add agent, returns ID |
 | `connect(a, b)` | Link two agents |
 | `tick()` | Advance one step |
 | `tick_n(n)` | Advance N steps |
-| `agents() → &[Agent]` | Inspect all agents |
+| `get_agent(id) → Option<&TernaryAgent>` | Inspect one agent |
 
 ### CellEngine
 
@@ -180,7 +154,8 @@ These limits matter in WASM: there's no swap, no virtual memory. Hitting the lim
 |--------|-------------|
 | `new_grid(rows, cols, config)` | Create spreadsheet grid |
 | `set_cell(row, col, expr)` | Set cell formula |
-| `get_cell(row, col) → Tryte` | Read computed value |
+| `get_value(row, col) → Tryte` | Read computed value |
+| `try_get_value(row, col) → Option<Tryte>` | `None` if missing, stale or cyclic |
 | `evaluate_all()` | Recompute entire grid |
 
 ### WasmConfig
@@ -207,10 +182,24 @@ These limits matter in WASM: there's no swap, no virtual memory. Hitting the lim
 
 ## Open Questions
 
-- **Streaming updates**: Currently `evaluate_all()` recomputes the entire grid. For large spreadsheets, a dirty-flag system that only recomputes changed cells would be much faster.
+- **Incremental updates**: `evaluate_all()` recomputes the entire grid. Tracking dependents would be faster for large spreadsheets.
 - **SharedArrayBuffer**: Could use `SharedArrayBuffer` for parallel agent evolution in the browser, but browser support is still inconsistent.
 - **Serialization format**: The `wasm_bridge` module handles JS↔Rust conversion, but there's no standard binary format for persisting ternary state. A protobuf or flatbuffers schema would help.
 - **GPU compute**: WebGPU is maturing. A WebGPU compute shader for agent evolution would blow the CPU implementation out of the water, but would require a completely different code path.
+
+## Install
+
+```toml
+[dependencies]
+ternary-wasm = "0.2"
+```
+
+The current release number is listed on crates.io (see crates.io).
+
+## Version history
+
+- **0.2.0** (see crates.io): Cell formulas now update when their inputs change, and cycles end.
+- **0.1.0** (see crates.io): first release.
 
 ## License
 
