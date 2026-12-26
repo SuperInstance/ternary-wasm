@@ -1,12 +1,5 @@
 //! Serialize/deserialize ternary data for JS↔Rust communication.
 
-#[cfg(not(feature = "std"))]
-extern crate alloc;
-#[cfg(not(feature = "std"))]
-use alloc::{string::String, vec::Vec};
-#[cfg(feature = "std")]
-use std::{string::String, vec::Vec};
-
 /// Ternary trit value: Negative (-1), Zero (0), or Positive (+1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i8)]
@@ -27,6 +20,7 @@ impl Trit {
     }
 
     /// Multiply two trits (balanced ternary multiplication).
+    #[allow(clippy::should_implement_trait)]
     pub fn mul(self, other: Trit) -> Trit {
         match (self, other) {
             (Trit::Zero, _) | (_, Trit::Zero) => Trit::Zero,
@@ -35,7 +29,9 @@ impl Trit {
         }
     }
 
-    /// Add two trits, returning (carry, sum).
+    /// Add two trits, returning (carry, sum). The sum digit alone is addition
+    /// modulo 3, as in `ternary-types`.
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, other: Trit) -> (Trit, Trit) {
         let s = self as i8 + other as i8;
         match s {
@@ -67,15 +63,10 @@ impl Tryte {
         val
     }
 
-    /// Convert an integer to a tryte (clamped to range).
+    /// Convert an integer to a tryte (clamped to -364..=364).
     pub fn from_i32(mut v: i32) -> Self {
         const POW3_6: i32 = 364;
-        if v > POW3_6 {
-            v = POW3_6;
-        }
-        if v < -POW3_6 {
-            v = -POW3_6;
-        }
+        v = v.clamp(-POW3_6, POW3_6);
 
         let mut trits = [Trit::Zero; 6];
         let mut idx = 0;
@@ -107,9 +98,9 @@ pub struct WasmBridge;
 
 impl WasmBridge {
     /// Serialize a slice of trits into a byte buffer.
-    /// Each byte packs 5 trits (2 bits each, 10 bits → 2 bytes per 5 trits).
+    /// Each byte packs 4 trits, 2 bits each.
     pub fn serialize_trits(trits: &[Trit]) -> Vec<u8> {
-        let mut out = Vec::with_capacity((trits.len() * 2 + 4) / 5);
+        let mut out = Vec::with_capacity(trits.len().div_ceil(4));
         for chunk in trits.chunks(4) {
             let mut byte: u8 = 0;
             for (i, t) in chunk.iter().enumerate() {
@@ -127,6 +118,8 @@ impl WasmBridge {
 
     /// Deserialize trits from a byte buffer.
     pub fn deserialize_trits(bytes: &[u8], count: usize) -> Vec<Trit> {
+        // Fewer than `count` come back if `bytes` is too short.
+        let count = count.min(bytes.len().saturating_mul(4));
         let mut trits = Vec::with_capacity(count);
         for &byte in bytes {
             for i in 0..4 {
@@ -157,7 +150,7 @@ impl WasmBridge {
         vals.iter().map(|&v| Tryte::from_i32(v as i32)).collect()
     }
 
-    /// Convert a string to ternary representation (each char → tryte of its ASCII value).
+    /// Convert a string to ternary representation (each UTF-8 byte → one tryte).
     pub fn string_to_trytes(s: &str) -> Vec<Tryte> {
         s.bytes().map(|b| Tryte::from_i32(b as i32)).collect()
     }
@@ -168,11 +161,7 @@ impl WasmBridge {
             .iter()
             .map(|t| {
                 let v = t.to_i32();
-                if v >= 0 && v <= 127 {
-                    v as u8
-                } else {
-                    b'?'
-                }
+                u8::try_from(v).unwrap_or(b'?')
             })
             .collect();
         String::from_utf8_lossy(&bytes).into()

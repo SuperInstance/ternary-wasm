@@ -1,16 +1,18 @@
 [package]
 name = "ternary-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Ternary agent system compiled to WebAssembly for browser-based intelligence"
 license = "MIT"
+exclude = ["AGENT.md", "AGENTS.md", "CLAUDE.md", "memory/", ".gcconfig", "target/"]
 repository = "https://github.com/SuperInstance/ternary-wasm"
 keywords = ["ternary", "wasm", "webassembly", "spreadsheet", "agent"]
-categories = ["wasm", "no-std"]
+categories = ["wasm"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["std"]
+# Kept so that existing manifests still resolve; the crate always uses std.
 std = []

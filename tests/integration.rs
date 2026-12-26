@@ -214,3 +214,112 @@ mod tests {
         assert_eq!(ternary_wasm::export_bindings::ternary_current_tick(), 5);
     }
 }
+
+mod regressions {
+    use ternary_wasm::cell_engine::{CellEngine, CellExpr};
+    use ternary_wasm::export_bindings as ffi;
+    use ternary_wasm::wasm_bridge::{Tryte, WasmBridge};
+    use ternary_wasm::wasm_config::WasmConfig;
+
+    const N: u32 = 6;
+
+    /// Plain recursion with the current path; `None` on a cycle.
+    fn slow(cells: &[CellExpr], i: u32, path: &mut Vec<u32>) -> Option<i32> {
+        if path.contains(&i) {
+            return None;
+        }
+        path.push(i);
+        let v = match &cells[i as usize] {
+            CellExpr::Literal(t) => Some(t.to_i32()),
+            CellExpr::Ref(a) => slow(cells, a.1, path),
+            CellExpr::Sum(a, b) | CellExpr::Product(a, b) | CellExpr::Threshold(a, b) => {
+                let (x, y) = (slow(cells, a.1, path), slow(cells, b.1, path));
+                x.zip(y).map(|(x, y)| match &cells[i as usize] {
+                    CellExpr::Sum(..) => (x + y).clamp(-364, 364),
+                    CellExpr::Product(..) => (x * y).clamp(-364, 364),
+                    _ => (x - y).signum(),
+                })
+            }
+        };
+        path.pop();
+        v
+    }
+
+    #[test]
+    fn evaluation_matches_plain_recursion_across_edits() {
+        let mut s = 23u64;
+        let mut rnd = |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        let config = WasmConfig::default();
+        let mut engine = CellEngine::new_grid(1, N, &config);
+        let mut model = vec![CellExpr::Literal(Tryte::ZERO); N as usize];
+        for _ in 0..3000 {
+            let (a, b) = ((0, rnd(N as u64) as u32), (0, rnd(N as u64) as u32));
+            let expr = match rnd(8) {
+                0 => CellExpr::Ref(a),
+                1 => CellExpr::Sum(a, b),
+                2 => CellExpr::Product(a, b),
+                3 => CellExpr::Threshold(a, b),
+                _ => CellExpr::Literal(Tryte::from_i32(rnd(41) as i32 - 20)),
+            };
+            let at = rnd(N as u64) as u32;
+            model[at as usize] = expr.clone();
+            engine.set_cell(0, at, expr);
+            engine.evaluate_all();
+            for i in 0..N {
+                let want = slow(&model, i, &mut Vec::new());
+                assert_eq!(
+                    engine.get_value(0, i).to_i32(),
+                    want.unwrap_or(0),
+                    "{model:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn self_reference_finishes_and_long_chains_are_followed() {
+        let config = WasmConfig::default();
+        let mut engine = CellEngine::new(&config);
+        engine.set_cell(0, 0, CellExpr::Sum((0, 0), (0, 0)));
+        engine.set_cell(1, 0, CellExpr::Literal(Tryte::from_i32(7)));
+        for r in 2..500 {
+            engine.set_cell(r, 0, CellExpr::Ref((r - 1, 0)));
+        }
+        engine.evaluate_all();
+        assert_eq!(engine.get_value(499, 0).to_i32(), 7);
+    }
+
+    #[test]
+    fn exports_keep_the_sign_and_refuse_what_does_not_fit() {
+        for v in [-364, -5, -1, 0, 5, 364] {
+            let id = ffi::ternary_spawn_agent_value(v & 0xFF, (v >> 8) & 0xFF);
+            assert_eq!(ffi::ternary_get_agent_state(id as u32), v);
+        }
+        assert_eq!(ffi::ternary_spawn_agent_value(0xFF, 0x7F), -1);
+    }
+
+    #[test]
+    fn every_string_comes_back() {
+        for s in ["", "abc", "héllo ☃ 🦀"] {
+            assert_eq!(
+                WasmBridge::trytes_to_string(&WasmBridge::string_to_trytes(s)),
+                s
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_requests_do_not_allocate() {
+        let config = WasmConfig::default();
+        assert_eq!(
+            CellEngine::new_grid(u32::MAX, u32::MAX, &config).cell_count(),
+            0
+        );
+        assert_eq!(WasmBridge::deserialize_trits(&[0], usize::MAX).len(), 4);
+    }
+}
