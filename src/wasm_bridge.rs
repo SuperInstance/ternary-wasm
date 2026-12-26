@@ -56,8 +56,8 @@ impl Tryte {
     pub fn to_i32(self) -> i32 {
         let mut val: i32 = 0;
         let mut pow: i32 = 1;
-        for i in 0..6 {
-            val += self.0[i] as i32 * pow;
+        for trit in self.0 {
+            val += trit as i32 * pow;
             pow *= 3;
         }
         val
